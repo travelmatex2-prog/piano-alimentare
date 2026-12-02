@@ -60,6 +60,9 @@ html{scroll-behavior:smooth;scroll-padding-top:12px}
 .leg{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;margin-bottom:10px}
 .leg span{display:flex;align-items:center;gap:4px}.leg i{display:inline-block;width:11px;height:11px;border-radius:50%}
 .day .hd{font-weight:700;margin-bottom:2px}
+.ph{margin:12px 0}.ph img{width:100%;border:1px solid #ddd;border-radius:8px;background:#fff}
+.btn-dl{display:inline-block;margin-top:6px;padding:11px 14px;background:#1F4E78;color:#fff;border-radius:10px;text-decoration:none;font-size:15px}
+.gedit{color:#1F4E78;text-decoration:underline dotted;cursor:pointer;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -68,7 +71,7 @@ html{scroll-behavior:smooth;scroll-padding-top:12px}
   <a href="#giorno"><i>🍽</i>Giorno</a>
   <a href="#calendario"><i>📅</i>Settimana</a>
   <a href="#dati"><i>👤</i>Dati</a>
-  <a href="#stampa"><i>🖨</i>Stampa</a>
+  <a href="#stampa"><i>📤</i>Esporta</a>
 </nav>
 <main>
 
@@ -140,10 +143,15 @@ html{scroll-behavior:smooth;scroll-padding-top:12px}
 </section>
 
 <section id="stampa">
-  <h2>Stampa</h2>
+  <h2>Esporta la settimana</h2>
   <div class="card">
-    <p class="small">Una pagina per giorno, con data, grammi e subtotali. Nel dialogo di stampa scegli "Salva come PDF".</p>
-    <button class="main" onclick="printWeek()">🖨 Stampa settimana</button>
+    <p class="small">Funziona su Windows, Android e iPhone. Il risultato compare qui sotto.</p>
+    <div class="bar">
+      <button class="main" onclick="esportaFoto()">📤 Crea foto della settimana</button>
+      <button onclick="copiaTesto()">📋 Copia testo</button>
+    </div>
+    <div id="stampaErr"></div>
+    <div id="esportaOut"></div>
   </div>
 </section>
 </main>
@@ -548,6 +556,82 @@ $('h').addEventListener('input',e=>{S.h=+e.target.value||S.h;save();render();});
 $('pkg').addEventListener('input',e=>{S.pkg=+e.target.value||S.pkg;save();render();});
 $('act').addEventListener('change',e=>{S.act=+e.target.value;save();render();});
 $('goal').addEventListener('change',e=>{S.goal=e.target.value;save();render();});
+function bloccaOMS(){
+  $('stampaErr').innerHTML='<p class="alert">⛔ Esportazione bloccata: ci sono sforamenti OMS.</p>'+alertsHtml()+'<p class="small">Premi 🛡 Correggi OMS nel giorno, oppure sblocca e cambia l\'alimento indicato.</p>';
+  alert('Esportazione bloccata: ci sono sforamenti OMS. Vedi gli errori nella sezione Esporta.');
+  location.hash='#stampa';
+}
+function giorniConDati(){return weekOf(TK).filter(k=>dayIds(k).length>0);}
+function righeGiorno(k){
+  const p=plan(k);
+  const MEAL=[['colazione','Colazione'],['pranzo','Pranzo'],['merenda','Snack'],['cena','Cena']];
+  const meals=MEAL.map(([m,lab])=>({lab,items:p.rows.filter(r=>r.m===m).map(r=>`${r.f.n} ${typeof r.g==='number'?r.g+' g':r.g}`)})).filter(x=>x.items.length);
+  return {p,meals};
+}
+function testoGiorno(k){
+  const {p,meals}=righeGiorno(k);
+  let t=`${fmtDay(k,true)}\n${R(p.tot.k)} kcal · P ${R(p.tot.p)} g · C ${R(p.tot.c)} g · G ${R(p.tot.fa)} g\n`;
+  meals.forEach(m=>{t+=`\n${m.lab}\n`+m.items.map(i=>`* ${i}`).join('\n')+'\n';});
+  return t;
+}
+function fotoGiorno(k){
+  const {p,meals}=righeGiorno(k);
+  const W=900,pad=40,lh=36;
+  const H=Math.ceil(190+meals.reduce((a,m)=>a+60+m.items.length*lh,0)+pad+10);
+  const c=document.createElement('canvas');c.width=W;c.height=H;
+  const x=c.getContext('2d');
+  x.fillStyle='#fff';x.fillRect(0,0,W,H);
+  x.fillStyle='#222';x.font='bold 40px Arial, sans-serif';x.fillText(fmtDay(k,true),pad,pad+40);
+  x.fillStyle='#444';x.font='26px Arial, sans-serif';
+  x.fillText(`${R(p.tot.k)} kcal · P ${R(p.tot.p)} g · C ${R(p.tot.c)} g · G ${R(p.tot.fa)} g`,pad,pad+90);
+  let y=pad+150;
+  meals.forEach(m=>{
+    x.fillStyle='#1F4E78';x.font='bold 28px Arial, sans-serif';x.fillText(m.lab.toUpperCase(),pad,y);y+=40;
+    x.fillStyle='#222';x.font='26px Arial, sans-serif';
+    m.items.forEach(i=>{x.fillText('• '+i,pad+10,y);y+=lh;});
+    y+=20;
+  });
+  return c;
+}
+function mostraOut(html){$('esportaOut').innerHTML=html;}
+async function esportaFoto(){
+  if(violations().length){bloccaOMS();return;}
+  $('stampaErr').innerHTML='';
+  const days=giorniConDati();
+  if(!days.length){mostraOut('<p class="warn">Nessun giorno pianificato in questa settimana.</p>');return;}
+  mostraOut('<p class="small">Preparo le foto…</p>');
+  const items=[];
+  for(const k of days){
+    const blob=await new Promise(r=>fotoGiorno(k).toBlob(r,'image/png'));
+    items.push({k,blob,url:URL.createObjectURL(blob),file:new File([blob],`piano-${k}.png`,{type:'image/png'})});
+  }
+  let canShareFiles=false;
+  try{canShareFiles=!!(navigator.canShare&&navigator.canShare({files:items.map(i=>i.file)}));}catch(e){canShareFiles=false;}
+  let html=`<p class="small">Su telefono tieni premuta un'immagine e scegli "Salva immagine". Su PC usa "⬇ Scarica" per ogni giorno.</p>`;
+  if(canShareFiles)html+=`<button class="main" id="condividi">📤 Condividi tutte le foto</button>`;
+  html+=items.map(i=>`<div class="ph"><img src="${i.url}" alt="${i.k}"><a class="btn-dl" download="piano-${i.k}.png" href="${i.url}">⬇ Scarica ${fmtDay(i.k)}</a></div>`).join('');
+  mostraOut(html);
+  const btn=document.getElementById('condividi');
+  if(btn)btn.onclick=async()=>{
+    try{await navigator.share({files:items.map(i=>i.file),title:'Piano alimentare'});}
+    catch(e){if(e.name!=='AbortError')mostraOut(html+`<p class="warn">Condivisione non riuscita: usa "⬇ Scarica" per ogni giorno.</p>`);}
+  };
+}
+async function copiaTesto(){
+  if(violations().length){bloccaOMS();return;}
+  $('stampaErr').innerHTML='';
+  const days=giorniConDati();
+  if(!days.length){mostraOut('<p class="warn">Nessun giorno pianificato in questa settimana.</p>');return;}
+  const t=days.map(testoGiorno).join('\n----------\n\n');
+  let ok=false;
+  try{await navigator.clipboard.writeText(t);ok=true;}catch(e){}
+  if(!ok){
+    try{const ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';
+      document.body.appendChild(ta);ta.select();ok=document.execCommand('copy');ta.remove();}catch(e){}
+  }
+  mostraOut(`<p class="${ok?'ok':'warn'}">${ok?'✓ Testo copiato. Incollalo nel blocco note.':'Copia automatica non riuscita: seleziona il testo qui sotto e copialo.'}</p>`+
+    (ok?'':`<textarea style="width:100%;height:220px;font-size:14px" readonly>${t.replace(/</g,'&lt;')}</textarea>`));
+}
 function oldKeysRemove(){['dieta','dieta2','dieta3'].forEach(x=>{try{localStorage.removeItem(x)}catch(e){}});}
 function tieniSettimana(){
   if(!confirm('Eliminare tutti i giorni tranne la settimana in corso? Età, peso e obiettivo restano.'))return;
